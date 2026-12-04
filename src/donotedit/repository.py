@@ -6,26 +6,39 @@ import subprocess
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Protocol
 
 
 class ScanError(Exception):
     """The scan cannot proceed."""
 
 
-def git(directory: Path, *args: str, input_data: bytes | None = None) -> bytes:
+def git_environment(index: Path | None = None) -> dict[str, str]:
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1"}
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    return env
+
+
+def git(directory: Path, *args: str, input_data: bytes | None = None, index: Path | None = None) -> bytes:
     try:
         result = subprocess.run(
             ["git", "-C", str(directory), *args],
             input=input_data,
             capture_output=True,
             check=True,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1"},
+            env=git_environment(index),
         )
     except FileNotFoundError as error:
         raise ScanError("Git is required to scan a repository.") from error
     except subprocess.CalledProcessError as error:
-        raise ScanError(os.fsdecode(error.stderr).strip()) from error
+        raise ScanError(os.fsdecode(error.stderr).strip() or f"git {args[0]} failed.") from error
     return result.stdout
+
+
+def repository_root(directory: Path) -> Path:
+    value = os.fsdecode(git(directory, "rev-parse", "--show-toplevel")).rstrip("\r\n")
+    return Path(value).resolve()
 
 
 def local_file(root: Path, name: str) -> bool:
@@ -40,6 +53,34 @@ def _regular_file(path: Path) -> bool:
         return False
 
 
+class RepositoryView(Protocol):
+    @property
+    def files(self) -> tuple[str, ...]: ...
+
+    def read_config(self, name: str) -> bytes | None: ...
+
+    def read_bytes(self, name: str, limit: int | None = None) -> bytes: ...
+
+    def generated_attributes(self, paths: tuple[str, ...]) -> set[str]: ...
+
+
+def generated_attributes(
+    root: Path, names: tuple[str, ...], *options: str, index: Path | None = None,
+) -> set[str]:
+    if not names:
+        return set()
+    paths = b"\0".join(map(os.fsencode, names)) + b"\0"
+    values = git(
+        root, "-c", f"core.attributesFile={os.devnull}", "check-attr",
+        *options, "--stdin", "-z", "linguist-generated", input_data=paths, index=index,
+    ).split(b"\0")
+    return {
+        os.fsdecode(path)
+        for path, _, value in zip(values[::3], values[1::3], values[2::3])
+        if value in {b"set", b"true"}
+    }
+
+
 @dataclass(frozen=True)
 class Repository:
     root: Path
@@ -47,8 +88,7 @@ class Repository:
 
     @classmethod
     def open(cls, directory: Path) -> "Repository":
-        root = Path(os.fsdecode(git(directory, "rev-parse", "--show-toplevel")).rstrip("\r\n"))
-        root = root.resolve()
+        root = repository_root(directory)
         names = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 
         @cache
@@ -63,22 +103,17 @@ class Repository:
         )
         return cls(root, files)
 
-    def generated_attributes(self) -> set[str]:
-        if not self.files:
-            return set()
-        paths = b"\0".join(map(os.fsencode, self.files)) + b"\0"
-        values = git(
-            self.root,
-            "-c",
-            f"core.attributesFile={os.devnull}",
-            "check-attr",
-            "--stdin",
-            "-z",
-            "linguist-generated",
-            input_data=paths,
-        ).split(b"\0")
-        return {
-            os.fsdecode(path)
-            for path, _, value in zip(values[::3], values[1::3], values[2::3])
-            if value in {b"set", b"true"}
-        }
+    def read_config(self, name: str) -> bytes | None:
+        path = self.root / name
+        if not path.exists() and not path.is_symlink():
+            return None
+        if not local_file(self.root, name):
+            raise ValueError("expected a regular file in the repository root")
+        return self.read_bytes(name)
+
+    def read_bytes(self, name: str, limit: int | None = None) -> bytes:
+        with (self.root / name).open("rb") as stream:
+            return stream.read(-1 if limit is None else limit)
+
+    def generated_attributes(self, paths: tuple[str, ...] | None = None) -> set[str]:
+        return generated_attributes(self.root, self.files if paths is None else paths)

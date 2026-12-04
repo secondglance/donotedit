@@ -65,6 +65,73 @@ DoNotEdit reads supported generator configs, package scripts, and Makefile
 targets to find a regeneration command. A source may be known even when the
 command is unclear. Commands are guidance and are never run by `scan`.
 
+## Guard generated files
+
+```sh
+donotedit check
+donotedit check main...HEAD --json
+```
+
+`check` needs Git 2.43 or later and uses the staged snapshot by default. A two-dot range compares two
+commits directly. A three-dot range compares the merge base with the head,
+as a pull request does. The guard classifies changed paths on both sides, so
+removing a marker, renaming a generated file, or deleting it still shows a
+finding. It also checks newly added generated files. It reads Git blobs for
+changed paths and the discovery data it needs. Regeneration verification
+comes in Phase 4.
+
+Exit code `0` means the check passed or an override was used. `1` means generated
+files changed and the check blocked them. `2` means the check could not run.
+`--json` reports the status, findings, evidence, source guidance, and any
+override in a versioned object.
+
+### Pre-commit hook
+
+Pin a DoNotEdit commit in `.pre-commit-config.yaml`.
+
+```yaml
+repos:
+  - repo: https://github.com/secondglance/donotedit
+    rev: YOUR_PINNED_COMMIT_SHA
+    hooks:
+      - id: donotedit
+```
+
+Run `pre-commit install --hook-type commit-msg`. This stage can read the
+message being committed. For intentional generated changes, put
+`donotedit:allow` on its own line in the commit's trailer block, after a blank
+line. The check records the override and lists the affected files.
+
+### Pull request action
+
+Pin the DoNotEdit action in a workflow on the base repository.
+
+```yaml
+name: DoNotEdit
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: donotedit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  generated-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: secondglance/donotedit@YOUR_PINNED_COMMIT_SHA
+```
+
+The action fetches the PR history as Git objects and uses the trusted,
+pinned action to read it. Use a dedicated job without checking out or running
+PR code. The action fails the check on a blocked edit and updates a single bot
+comment with the affected files and source guidance. A maintainer can apply
+the `donotedit:allow` PR label for intentional changes. The comment and log
+record the override. The local commit trailer applies to the commit hook.
+Make the `generated-files` job a required status check to enforce this at merge.
+
 ## Configuration
 
 The optional `.donotedit.toml` file lives at the repository root. Configuration

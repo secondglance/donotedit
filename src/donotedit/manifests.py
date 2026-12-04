@@ -10,7 +10,7 @@ import yaml
 
 from .config import matches
 from .provenance import Regeneration
-from .repository import Repository
+from .repository import RepositoryView
 
 PROTOBUF = "protobuf"
 GRPC = "gRPC"
@@ -147,9 +147,10 @@ def _under(file: str, directory: str) -> bool:
 
 
 class Manifests:
-    def __init__(self, repo: Repository):
+    def __init__(self, repo: RepositoryView, candidates: tuple[str, ...]):
         self.repo = repo
         self.files = set(repo.files)
+        self.candidates = set(candidates)
         self.claims: dict[str, list[Claim]] = defaultdict(list)
         self.proto_paths = [name for name in repo.files if name.endswith(".proto")]
         self.thrift_paths = [name for name in repo.files if name.endswith(".thrift")]
@@ -180,7 +181,7 @@ class Manifests:
 
     def _text(self, path: PurePosixPath) -> str:
         try:
-            return (self.repo.root / path).read_text(encoding="utf-8-sig")
+            return self.repo.read_bytes(path.as_posix()).decode("utf-8-sig")
         except (OSError, UnicodeError):
             return ""
 
@@ -212,7 +213,7 @@ class Manifests:
         return ()
 
     def _add(self, output: str | None, claim: Claim) -> None:
-        if output in self.files:
+        if output in self.candidates:
             self.claims[output].append(claim)
 
     def _buf(self, path: PurePosixPath) -> None:

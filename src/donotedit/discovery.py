@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .config import Configuration, matches
 from .manifests import GRAPHQL, GRPC, OPENAPI, PRISMA, PROTOBUF, THRIFT, Manifests
 from .provenance import Confidence, Regeneration, SourceMapping
-from .repository import Repository
+from .repository import RepositoryView
 from .source_mapping import SourceMapper
 
 _HEADER_BYTES = 64 * 1024
@@ -112,10 +112,9 @@ def _header_comments(lines: list[str], name: str) -> Iterator[str]:
                 break
 
 
-def _header(repo: Repository, name: str) -> Header:
+def _header(repo: RepositoryView, name: str) -> Header:
     try:
-        with (repo.root / name).open("rb") as stream:
-            raw = stream.read(_HEADER_BYTES)
+        raw = repo.read_bytes(name, _HEADER_BYTES)
     except OSError:
         return Header()
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -163,11 +162,14 @@ def _header(repo: Repository, name: str) -> Header:
     return Header(tuple(sorted(evidence)), generator, source)
 
 
-def scan(repo: Repository) -> list[Artifact]:
+def scan(repo: RepositoryView, candidates: set[str] | None = None) -> list[Artifact]:
+    paths = repo.files if candidates is None else tuple(path for path in repo.files if path in candidates)
+    if not paths:
+        return []
     config = Configuration.read(repo)
-    manifests = Manifests(repo)
+    manifests = Manifests(repo, paths)
     mapper = SourceMapper(manifests)
-    attributed = repo.generated_attributes()
+    attributed = repo.generated_attributes(paths)
     custom_sources = {
         generator.name: tuple(
             path for path in repo.files if any(matches(path, pattern) for pattern in generator.sources)
@@ -176,7 +178,7 @@ def scan(repo: Repository) -> list[Artifact]:
     }
     custom_generators = {generator.name: generator for generator in config.generators}
     artifacts = []
-    for path in repo.files:
+    for path in paths:
         if any(matches(path, pattern) for pattern in config.exclude):
             continue
         header = _header(repo, path)

@@ -1,0 +1,8 @@
+- id: donotedit
+  name: DoNotEdit generated-file guard
+  entry: donotedit check --commit-message
+  language: python
+  stages: [commit-msg]
+  always_run: true
+  require_serial: true
+  verbose: true

@@ -10,7 +10,7 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
-from .repository import Repository, ScanError, local_file
+from .repository import RepositoryView, ScanError
 
 
 def matches(path: str, pattern: str) -> bool:
@@ -53,16 +53,13 @@ class Configuration:
     generators: tuple[CustomGenerator, ...] = ()
 
     @classmethod
-    def read(cls, repo: Repository) -> "Configuration":
+    def read(cls, repo: RepositoryView) -> "Configuration":
         name = ".donotedit.toml"
-        path = repo.root / name
-        if not path.exists() and not path.is_symlink():
-            return cls()
         try:
-            if not local_file(repo.root, name):
-                raise ValueError("expected a regular file in the repository root")
-            with path.open("rb") as stream:
-                raw = tomllib.load(stream)
+            content = repo.read_config(name)
+            if content is None:
+                return cls()
+            raw = tomllib.loads(content.decode("utf-8"))
             _check_keys(raw, {"discovery", "generators"}, "root")
             discovery = raw.get("discovery", {})
             _check_keys(discovery, {"include", "exclude"}, "discovery")
