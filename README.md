@@ -38,6 +38,12 @@ Generator, Prisma, and Thrift. It reads configuration as data, including
 GraphQL JS or TS configs with a static object. The scanner does not resolve
 remote inputs or run generator commands.
 
+Header markers are read from the leading comments, including a leading Python
+docstring, within the first 80 lines and 64 KiB. Comments after the first code
+line do not count as headers. Recognized Java generator annotations can also
+be read within that window. Git attributes and manifests can identify files
+independently of their headers.
+
 ## Find the source and regeneration command
 
 ```sh

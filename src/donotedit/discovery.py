@@ -23,7 +23,7 @@ _DO_NOT_EDIT = re.compile(
 _GENERATED_TAG = re.compile(r"^(?:" + _FILE_LABEL + r")@generated\b(?![\w-])", re.I)
 _TAG_EXCEPTION = re.compile(r"^\s*(?:[(:-]\s*)?not\b", re.I)
 _GENERATOR_HEADER = re.compile(
-    r"^(?:note:\s*)?" + _FILE_LABEL
+    r"^(?:note:\s*)?(?:this is code\s+)?" + _FILE_LABEL
     + r"(?:(?:code|file)\s+)?(?:(?:is|was)\s+)?"
     r"(?:@generated|auto[ -]?generated|automatically generated|generated)\s+(?:by|from|with)\b",
     re.I,
@@ -35,6 +35,11 @@ _GENERATED_NOTICE = re.compile(
 )
 _SOURCE = re.compile(r"^source(?: file)?:\s*([^\s]+\.(?:proto|thrift))\s*$", re.I)
 _SIGNATURES = (
+    ("ANTLR", re.compile(r"\bby\s+ANTLR(?:4)?\b(?!-)", re.I)),
+    ("rust-bindgen", re.compile(r"\bby\s+(?:rust-)?bindgen\b(?!-)", re.I)),
+    ("sqlc", re.compile(r"\bby\s+sqlc\b(?!-)", re.I)),
+    ("MockGen", re.compile(r"\bby\s+MockGen\b(?!-)", re.I)),
+    ("stringer", re.compile(r"""\bby\s+["']?stringer\b(?!-)""", re.I)),
     (GRPC, re.compile(
         r"\b(?:gRPC (?:python (?:protocol compiler )?plugin|(?:proto )?compiler|C\+\+ plugin)"
         r"|protoc-gen-[\w-]*grpc[\w-]*)\b", re.I
