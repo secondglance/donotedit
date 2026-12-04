@@ -38,6 +38,27 @@ Generator, Prisma, and Thrift. It reads configuration as data, including
 GraphQL JS or TS configs with a static object. The scanner does not resolve
 remote inputs or run generator commands.
 
+## Find the source and regeneration command
+
+```sh
+donotedit scan --explain
+```
+
+This adds confidence and guidance to the inventory. For example, if a Buf
+configuration ties an output to `api/user.proto`, the guidance reads
+“This file is generated from api/user.proto. Edit that file and run: buf generate.”
+If the command belongs in a subdirectory, the inventory shows where to run it.
+
+- **Exact** means a generator config or a literal build recipe establishes
+  the source.
+- **Likely** means a header or a path convention suggests the source.
+- **Unknown** means there is no supported local source or the evidence
+  conflicts. The artifact stays in the inventory.
+
+DoNotEdit reads supported generator configs, package scripts, and Makefile
+targets to find a regeneration command. A source may be known even when the
+command is unclear. Commands are guidance and are never run by `scan`.
+
 ## Configuration
 
 The optional `.donotedit.toml` file lives at the repository root. Configuration
@@ -65,4 +86,5 @@ Each `[generators.<name>]` table names one custom generator and requires an
 `artifacts` list. The optional `sources` list identifies its inputs, and the
 optional `command` array lists the executable followed by its arguments for
 regeneration from the repository root. Discovery uses the artifact patterns
-and lists any matching source inputs.
+and lists any matching source inputs. The command appears in `scan --explain`
+for the matching artifacts.

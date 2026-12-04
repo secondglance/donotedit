@@ -9,6 +9,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import yaml
 
 from .config import matches
+from .provenance import Regeneration
 from .repository import Repository
 
 PROTOBUF = "protobuf"
@@ -44,6 +45,42 @@ class Claim:
     generator: str
     evidence: str
     sources: tuple[str, ...] = ()
+    exact: bool = False
+    regeneration: Regeneration | None = None
+
+
+@dataclass(frozen=True)
+class BufOutput:
+    directory: str
+    generator: str
+    manifest: str
+    roots: tuple[str, ...]
+    sources: tuple[str, ...]
+    source_relative: bool
+
+
+def proto_stem(file: str, family: str) -> str | None:
+    match = _PROTO_OUTPUT.fullmatch(PurePosixPath(file).name)
+    if match and (GRPC if match["grpc"] else PROTOBUF) == family:
+        return match["stem"] or match["protobuf"]
+    return None
+
+
+def thrift_stem(file: str) -> str | None:
+    name = PurePosixPath(file).name
+    match = _THRIFT_OUTPUT.fullmatch(name)
+    return match[1] if match else None
+
+
+def matching_source(file: str, stem: str, files: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Find a unique input by stem, preferring one beside the artifact."""
+    candidates = [source for source in files if PurePosixPath(source).stem == stem]
+    nearby = [
+        source for source in candidates
+        if PurePosixPath(source).parent == PurePosixPath(file).parent
+    ]
+    choices = nearby or candidates
+    return tuple(choices) if len(choices) == 1 else ()
 
 
 def _relative(base: PurePosixPath, value: object) -> str | None:
@@ -116,8 +153,10 @@ class Manifests:
         self.claims: dict[str, list[Claim]] = defaultdict(list)
         self.proto_paths = [name for name in repo.files if name.endswith(".proto")]
         self.thrift_paths = [name for name in repo.files if name.endswith(".thrift")]
-        self.buf_outputs: list[tuple[str, str, str, list[str]]] = []
+        self.buf_outputs: list[BufOutput] = []
         self.openapi_outputs: dict[str, list[Claim]] = defaultdict(list)
+        self.prisma_outputs: dict[str, list[Claim]] = defaultdict(list)
+        self.package_configs: dict[str, dict] = {}
 
         for name in repo.files:
             path = PurePosixPath(name)
@@ -146,15 +185,17 @@ class Manifests:
             return ""
 
     def _sources(self, base: PurePosixPath, patterns: list[str]) -> tuple[str, ...]:
-        paths = set()
+        included = set()
+        excluded = set()
         for pattern in patterns:
-            normalized = _relative(base, pattern)
+            destination = excluded if pattern.startswith("!") else included
+            normalized = _relative(base, pattern.removeprefix("!"))
             if normalized is not None:
                 if normalized in self.files:
-                    paths.add(normalized)
+                    destination.add(normalized)
                 elif any(character in normalized for character in "*?["):
-                    paths.update(name for name in self.repo.files if matches(name, normalized))
-        return tuple(sorted(paths))
+                    destination.update(name for name in self.repo.files if matches(name, normalized))
+        return tuple(sorted(included - excluded))
 
     def sources_from_header(self, file: str, hint: str) -> tuple[str, ...]:
         root_relative = _relative(PurePosixPath("."), hint)
@@ -187,10 +228,12 @@ class Manifests:
             for entry in _items(module.get("modules"))
         ]
         roots = tuple(root for root in (inputs or modules) if root is not None)
-        proto_paths = [
+        if not inputs and not modules:
+            roots = (path.parent.as_posix(),)
+        proto_paths = tuple(
             source for source in self.proto_paths
-            if not roots or any(_under(source, root) for root in roots)
-        ]
+            if any(_under(source, root) for root in roots)
+        )
         for plugin in _items(config.get("plugins")):
             plugin = _mapping(plugin)
             output = _relative(path.parent, plugin.get("out"))
@@ -201,21 +244,45 @@ class Manifests:
             ).lower()
             if output is not None and identifiers:
                 family = GRPC if "grpc" in identifiers else PROTOBUF
-                self.buf_outputs.append((output, family, path.as_posix(), proto_paths))
+                options = plugin.get("opt")
+                options = options.split(",") if isinstance(options, str) else _items(options)
+                source_relative = "paths=source_relative" in options
+                self.buf_outputs.append(BufOutput(
+                    output, family, path.as_posix(), roots, proto_paths, source_relative
+                ))
 
     def _openapi_config(self, path: PurePosixPath) -> None:
         config = _data(self._text(path))
         if path.name == "openapitools.json":
             cli = _mapping(config.get("generator-cli"))
-            configs = _mapping(cli.get("generators")).values()
+            configs = _mapping(cli.get("generators")).items()
         else:
-            configs = [config]
-        for entry in configs:
+            configs = [(None, config)]
+        for key, entry in configs:
             entry = _mapping(entry)
-            output = _relative(path.parent, entry.get("output") or entry.get("outputDir"))
+            target = entry.get("output") or entry.get("outputDir")
+            if isinstance(target, str):
+                target = target.removeprefix("#{cwd}/")
+                if "#{" in target or "${" in target:
+                    continue
+            output = _relative(path.parent, target)
             if output is not None:
                 sources = self._sources(path.parent, _source_patterns(entry.get("inputSpec")))
-                self.openapi_outputs[output].append(Claim(OPENAPI, path.as_posix(), sources))
+                can_generate = (
+                    isinstance(entry.get("generatorName"), str)
+                    and isinstance(entry.get("inputSpec"), str)
+                    and bool(entry.get("output" if path.name == "openapitools.json" else "outputDir"))
+                )
+                command = None
+                if can_generate and isinstance(key, str):
+                    command = ("openapi-generator-cli", "generate", "--generator-key", key)
+                elif can_generate and key is None:
+                    executable = "swagger-codegen" if path.stem == "swagger-codegen" else "openapi-generator"
+                    command = (executable, "generate", "-c", path.name)
+                regeneration = Regeneration(command, path.parent.as_posix()) if command else None
+                self.openapi_outputs[output].append(
+                    Claim(OPENAPI, path.as_posix(), sources, exact=bool(command), regeneration=regeneration)
+                )
 
     def _openapi_files(self, path: PurePosixPath) -> None:
         output = path.parent.parent
@@ -233,6 +300,7 @@ class Manifests:
             text = _static_js_object(text)
         config = _data(text)
         if path.name == "package.json":
+            self.package_configs[path.as_posix()] = config
             config = _mapping(config.get("codegen"))
         elif path.name in _GRAPHQL_CONFIGS:
             config = _mapping(_mapping(config.get("extensions")).get("codegen"))
@@ -247,7 +315,11 @@ class Manifests:
                 for key in ("schema", "documents")
                 for pattern in _source_patterns(entry.get(key))
             ]
-            claim = Claim(GRAPHQL, path.as_posix(), self._sources(path.parent, patterns))
+            argv = ("graphql-codegen",)
+            if path.name != "package.json":
+                argv += ("--config", path.name)
+            command = Regeneration(argv, path.parent.as_posix())
+            claim = Claim(GRAPHQL, path.as_posix(), self._sources(path.parent, patterns), True, command)
             if options.get("preset") == "client":
                 names = ["graphql.ts", "gql.ts", "index.ts"]
                 if _mapping(options.get("presetConfig")).get("fragmentMasking") is not False:
@@ -264,14 +336,22 @@ class Manifests:
             provider = settings.get("provider")
             if output is None or provider not in {"prisma-client", "prisma-client-js"}:
                 continue
-            claim = Claim(PRISMA, path.as_posix(), (path.as_posix(),))
+            source = path.as_posix()
+            command = Regeneration(("prisma", "generate", "--schema", source))
+            claim = Claim(PRISMA, source, (source,), True, command)
+            # A generated copy of schema.prisma can carry the original generator
+            # block. It cannot declare itself as its own output.
+            if not _under(source, output) and output != path.parent.as_posix():
+                self.prisma_outputs[output].append(claim)
             names = (
                 ("client.ts", "browser.ts", "enums.ts", "models.ts", "commonInputTypes.ts")
                 if provider == "prisma-client"
                 else ("index.js", "index.d.ts", "client.js", "client.d.ts", "schema.prisma")
             )
             for name in names:
-                self._add(posixpath.join(output, name).removeprefix("./"), claim)
+                file = posixpath.join(output, name).removeprefix("./")
+                if file != source:
+                    self._add(file, claim)
 
     def for_file(self, file: str, family: str | None) -> list[Claim]:
         claims = list(self.claims.get(file, ()))
@@ -280,31 +360,39 @@ class Manifests:
             if outputs:
                 closest = max(outputs, key=lambda output: len(PurePosixPath(output).parts))
                 claims.extend(self.openapi_outputs[closest])
+        if family == PRISMA:
+            outputs = [output for output in self.prisma_outputs if _under(file, output)]
+            if outputs:
+                closest = max(outputs, key=lambda output: len(PurePosixPath(output).parts))
+                claims.extend(self.prisma_outputs[closest])
 
-        name = PurePosixPath(file).name
-        proto = _PROTO_OUTPUT.fullmatch(name)
-        if proto:
-            proto_family = GRPC if proto["grpc"] else PROTOBUF
-            stem = proto["stem"] or proto["protobuf"]
-            for output, plugin, manifest, proto_paths in self.buf_outputs:
-                if proto_family != plugin or not _under(file, output):
-                    continue
-                sources = self._matching_source(file, stem, proto_paths)
-                if sources or family == plugin:
-                    claims.append(Claim(plugin, manifest, sources))
-        thrift = _THRIFT_OUTPUT.fullmatch(name)
+        for output in self.buf_outputs:
+            if not _under(file, output.directory):
+                continue
+            stem = proto_stem(file, output.generator)
+            if stem or family == output.generator:
+                exact = self._buf_source(file, stem, output) if stem and output.source_relative else ()
+                sources = exact or (matching_source(file, stem, output.sources) if stem else ())
+                if sources or family == output.generator:
+                    path = PurePosixPath(output.manifest)
+                    argv = ("buf", "generate")
+                    if path.name != "buf.gen.yaml":
+                        argv += ("--template", path.name)
+                    claims.append(Claim(output.generator, output.manifest, sources, bool(exact),
+                                        Regeneration(argv, path.parent.as_posix())))
+        thrift = thrift_stem(file)
         if thrift and (family == THRIFT or any(_THRIFT_DIR.fullmatch(part) for part in file.split("/")[:-1])):
-            sources = self._matching_source(file, thrift[1], self.thrift_paths)
+            sources = matching_source(file, thrift, self.thrift_paths)
             if sources:
                 claims.append(Claim(THRIFT, sources[0], sources))
-        return claims
+        return list(dict.fromkeys(claims))
 
     @staticmethod
-    def _matching_source(file: str, stem: str, files: list[str]) -> tuple[str, ...]:
-        candidates = [source for source in files if PurePosixPath(source).stem == stem]
-        nearby = [
-            source for source in candidates
-            if PurePosixPath(source).parent == PurePosixPath(file).parent
-        ]
-        choices = nearby or candidates
-        return tuple(choices) if len(choices) == 1 else ()
+    def _buf_source(file: str, stem: str, output: BufOutput) -> tuple[str, ...]:
+        candidates = set()
+        for root in output.roots:
+            relative = PurePosixPath(file).relative_to(output.directory)
+            source = (PurePosixPath(root) / relative.with_name(stem + ".proto")).as_posix()
+            if source in output.sources:
+                candidates.add(source)
+        return tuple(candidates) if len(candidates) == 1 else ()

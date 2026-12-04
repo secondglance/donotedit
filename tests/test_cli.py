@@ -37,3 +37,9 @@ def test_scan_from_installed_entry_point(tmp_path: Path) -> None:
         "Artifact | Evidence | Generator | Source inputs",
         "sdk.py | DO NOT EDIT header | - | -",
     ]
+
+    explained = subprocess.check_output([str(_console_script()), "scan", "--explain"], cwd=tmp_path, text=True)
+    assert explained.splitlines() == [
+        "Artifact | Evidence | Generator | Source inputs | Confidence | Guidance",
+        "sdk.py | DO NOT EDIT header | - | - | unknown | Source not identified.",
+    ]

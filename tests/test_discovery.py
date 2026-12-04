@@ -4,21 +4,8 @@ from pathlib import Path
 import pytest
 
 from donotedit.discovery import Artifact, scan
+from donotedit.provenance import Confidence, Regeneration
 from donotedit.repository import Repository, ScanError
-
-
-@pytest.fixture
-def fixture_repo(tmp_path):
-    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
-
-    def add_files(files):
-        for name, content in files.items():
-            path = tmp_path / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
-        return Repository.open(tmp_path)
-
-    return add_files
 
 
 @pytest.mark.parametrize(
@@ -211,6 +198,8 @@ def test_optional_config_overrides_and_custom_generators(fixture_repo):
         (".donotedit.toml generators.catalog",),
         "catalog",
         ("schema/catalog.yaml",),
+        Confidence.EXACT,
+        Regeneration(("python", "missing-script.py")),
     )
 
 

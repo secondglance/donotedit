@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from .config import Configuration, matches
 from .manifests import GRAPHQL, GRPC, OPENAPI, PRISMA, PROTOBUF, THRIFT, Manifests
+from .provenance import Confidence, Regeneration, SourceMapping
 from .repository import Repository
+from .source_mapping import SourceMapper
 
 _HEADER_BYTES = 64 * 1024
 _HEADER_LINES = 80
@@ -62,6 +64,11 @@ class Artifact:
     evidence: tuple[str, ...]
     generator: str | None
     sources: tuple[str, ...]
+    confidence: Confidence = Confidence.UNKNOWN
+    regeneration: Regeneration | None = None
+
+    def guidance(self) -> str:
+        return SourceMapping(self.sources, self.confidence, self.regeneration).guidance()
 
 
 def _header_comments(lines: list[str], name: str) -> Iterator[str]:
@@ -154,6 +161,7 @@ def _header(repo: Repository, name: str) -> Header:
 def scan(repo: Repository) -> list[Artifact]:
     config = Configuration.read(repo)
     manifests = Manifests(repo)
+    mapper = SourceMapper(manifests)
     attributed = repo.generated_attributes()
     custom_sources = {
         generator.name: tuple(
@@ -161,6 +169,7 @@ def scan(repo: Repository) -> list[Artifact]:
         )
         for generator in config.generators
     }
+    custom_generators = {generator.name: generator for generator in config.generators}
     artifacts = []
     for path in repo.files:
         if any(matches(path, pattern) for pattern in config.exclude):
@@ -186,15 +195,18 @@ def scan(repo: Repository) -> list[Artifact]:
         generator = header.generator
         if generator is None and len(possibilities) == 1:
             generator, = possibilities
-        sources = set()
-        if header.source:
-            sources.update(manifests.sources_from_header(path, header.source))
-        if not sources:
-            sources.update(
-                source for claim in claims if claim.generator == generator for source in claim.sources
-            )
+        mapping = mapper.resolve(path, generator, claims, header.source)
         if len(custom) == 1:
             generator = custom[0]
-            sources = set(custom_sources[generator]) or sources
-        artifacts.append(Artifact(path, tuple(sorted(evidence)), generator, tuple(sorted(sources))))
+            configured = custom_generators[generator]
+            if configured.sources:
+                sources = custom_sources[generator]
+                confidence = Confidence.EXACT if sources else Confidence.UNKNOWN
+            else:
+                sources, confidence = mapping.sources, mapping.confidence
+            command = Regeneration(configured.command) if configured.command else None
+            mapping = SourceMapping(sources, confidence, command)
+        artifacts.append(Artifact(
+            path, tuple(sorted(evidence)), generator, mapping.sources, mapping.confidence, mapping.regeneration
+        ))
     return artifacts
