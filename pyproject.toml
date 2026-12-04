@@ -4,6 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "donotedit"
+authors = [{name = "SecondGlance"}]
 version = "0.0.0"
 description = "A local tool for guarding generated files against hand edits."
 readme = "README.md"
