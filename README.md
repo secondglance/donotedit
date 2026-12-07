@@ -1,6 +1,6 @@
 # DoNotEdit
 
-[![CI](https://github.com/secondglance/donotedit/actions/workflows/ci.yml/badge.svg)](https://github.com/secondglance/donotedit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/secondglance/donotedit/actions/workflows/ci.yml/badge.svg)](https://github.com/secondglance/donotedit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)[![PyPI](https://img.shields.io/pypi/v/donotedit.svg)](https://pypi.org/project/donotedit/)
 
 ![A Git commit is blocked after a direct edit to a generated protobuf file. DoNotEdit points to the source and regeneration command.](docs/demo.gif)
 
@@ -13,8 +13,6 @@ Prisma output, and other files with generation markers.
 Each check runs on your machine or in your own CI. DoNotEdit makes no LLM calls.
 
 ## Install
-
-This PyPI install command is a placeholder.
 
 Requires Python 3.10 or newer.
 
