@@ -36,9 +36,23 @@ def main() -> None:
     verify_parser = commands.add_parser("verify", help="Compare committed artifacts with sandboxed regeneration.")
     verify_parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Path inside a Git worktree.")
     verify_parser.add_argument("--image", help="Trusted local Linux Docker image with the generator and its tools.")
+    serve_parser = commands.add_parser("serve", help="Serve read-only DoNotEdit tools over MCP stdio.")
+    serve_parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Path inside a Git worktree.")
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
+        return
+    if args.command == "serve":
+        try:
+            from .mcp_server import serve
+        except ModuleNotFoundError as error:
+            if error.name != "mcp":
+                raise
+            serve_parser.exit(2, 'donotedit serve: install the MCP extra with pip install "donotedit[mcp]".\n')
+        try:
+            serve(args.repo)
+        except (OSError, ScanError) as error:
+            serve_parser.exit(2, f"donotedit serve: {error}\n")
         return
     if args.command == "check":
         try:

@@ -14,6 +14,7 @@ from .repository import ScanError, generated_attributes, git, git_environment
 
 _REGULAR = {b"100644", b"100755"}
 _RANGE = re.compile(r"([^\s]+?)(\.\.\.?)([^\s.][^\s]*)")
+_DIFF_ARGS = ("diff", "--no-ext-diff", "--name-status", "-z", "--find-renames")
 
 
 @dataclass(frozen=True)
@@ -67,13 +68,15 @@ class BlobReader:
 class Snapshot:
     def __init__(
         self, root: Path, reader: BlobReader, revision: str | None = None, index: Path | None = None,
+        objects: Path | None = None,
     ):
         self.root, self.reader, self.revision, self.index = root, reader, revision, index
+        self.objects = objects
         self.entries = {}
         if index is not None:
-            records = git(root, "ls-files", "--stage", "-z", index=index)
+            records = git(root, "ls-files", "--stage", "-z", index=index, objects=objects)
         elif revision is not None:
-            records = git(root, "ls-tree", "-r", "-z", revision)
+            records = git(root, "ls-tree", "-r", "-z", revision, objects=objects)
         else:
             records = b""
         for record in records.split(b"\0"):
@@ -100,7 +103,7 @@ class Snapshot:
 
     def generated_attributes(self, paths: tuple[str, ...]) -> set[str]:
         args = ("--cached",) if self.index is not None else ("--source", self.revision)
-        return generated_attributes(self.root, paths, *args, index=self.index) if paths else set()
+        return generated_attributes(self.root, paths, *args, index=self.index, objects=self.objects) if paths else set()
 
 
 def _revision(root: Path, ref: str) -> str:
@@ -120,10 +123,10 @@ def _index_copy(root: Path) -> Iterator[Path]:
 
 
 @contextmanager
-def _blob_reader(root: Path) -> Iterator[BlobReader]:
+def _blob_reader(root: Path, objects: Path | None = None) -> Iterator[BlobReader]:
     with subprocess.Popen(
         ["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_environment(),
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_environment(objects=objects),
     ) as process:
         try:
             yield BlobReader(process)
@@ -134,24 +137,55 @@ def _blob_reader(root: Path) -> Iterator[BlobReader]:
 
 
 @contextmanager
-def committed_snapshot(root: Path) -> Iterator[Snapshot]:
-    revision = _revision(root, "HEAD")
+def committed_snapshot(root: Path, *, allow_unborn: bool = False) -> Iterator[Snapshot]:
+    revision = _head(root) if allow_unborn else _revision(root, "HEAD")
     with _blob_reader(root) as reader:
         yield Snapshot(root, reader, revision)
 
 
+def _head(root: Path) -> str | None:
+    try:
+        return _revision(root, "HEAD")
+    except ScanError:
+        return None
+
+
+@contextmanager
+def patch_snapshots(root: Path, patch: bytes) -> Iterator[tuple[Snapshot, Snapshot, list[Change]]]:
+    """Apply a proposed Git patch to a temporary index and object database."""
+    before = _head(root)
+    original = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\r\n")
+    if not original or b"\n" in original or b"\r" in original:
+        raise ScanError("The Git object directory cannot be used for a temporary patch check.")
+    with TemporaryDirectory(prefix="donotedit-patch-") as directory:
+        index = Path(directory) / "index"
+        objects = Path(directory) / "objects"
+        (objects / "info").mkdir(parents=True)
+        (objects / "info" / "alternates").write_bytes(original + b"\n")
+
+        options = {"index": index, "objects": objects}
+        git(root, "-c", "core.fsmonitor=false", "read-tree", before or "--empty", **options)
+        try:
+            git(
+                root, "-c", "core.fsmonitor=false", "apply", "--cached", "--whitespace=nowarn", "-",
+                input_data=patch, **options,
+            )
+        except ScanError as error:
+            raise ScanError("The Git diff could not be applied to committed HEAD.") from error
+        diff_ref = (before,) if before else ()
+        changes = _changes(git(root, *_DIFF_ARGS, "--cached", *diff_ref, "--", **options))
+        with _blob_reader(root, objects) as reader:
+            yield Snapshot(root, reader, before, objects=objects), Snapshot(root, reader, **options), changes
+
+
 @contextmanager
 def snapshots(root: Path, revisions: str | None) -> Iterator[tuple[Snapshot, Snapshot, list[Change]]]:
-    diff_args = ("diff", "--no-ext-diff", "--name-status", "-z", "--find-renames")
     with _blob_reader(root) as reader:
         if revisions is None:
-            try:
-                before = _revision(root, "HEAD")
-            except ScanError:
-                before = None  # Git can check the first commit in an unborn branch.
+            before = _head(root)
             with _index_copy(root) as index:
                 diff_ref = () if before is None else (before,)
-                changes = _changes(git(root, *diff_args, "--cached", *diff_ref, "--", index=index))
+                changes = _changes(git(root, *_DIFF_ARGS, "--cached", *diff_ref, "--", index=index))
                 if changes:
                     yield Snapshot(root, reader, before), Snapshot(root, reader, index=index), changes
                 else:
@@ -167,7 +201,7 @@ def snapshots(root: Path, revisions: str | None) -> Iterator[tuple[Snapshot, Sna
                     before = git(root, "merge-base", before, after).decode("ascii").strip()
                 except ScanError as error:
                     raise ScanError("No merge base found. Fetch both branches with enough history.") from error
-            changes = _changes(git(root, *diff_args, before, after, "--"))
+            changes = _changes(git(root, *_DIFF_ARGS, before, after, "--"))
             if changes:
                 yield Snapshot(root, reader, before), Snapshot(root, reader, after), changes
             else:

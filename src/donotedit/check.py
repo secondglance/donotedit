@@ -4,10 +4,10 @@ import re
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from .changes import Change, snapshots
+from .changes import Change, committed_snapshot, patch_snapshots, snapshots
 from .discovery import Artifact, scan
 from .provenance import Confidence
-from .repository import ScanError, git, repository_root
+from .repository import Repository, RepositoryView, ScanError, git, repository_root
 
 ALLOW = "donotedit:allow"
 
@@ -68,14 +68,34 @@ def check(
             override = "commit-trailer"
 
     with snapshots(root, revisions) as (base, head, changes):
-        before = {item.path: item for item in scan(base, {c.before for c in changes if c.before is not None})}
-        after = {item.path: item for item in scan(head, {c.after for c in changes if c.after is not None})}
-        findings = tuple(
-            _finding(change, before.get(change.before), after.get(change.after))
-            for change in changes
-            if change.before in before or change.after in after
-        )
+        findings = _findings(base, head, changes)
     return CheckResult("range" if revisions is not None else "staged", findings, override)
+
+
+def check_patch(root: Path, diff: bytes) -> CheckResult:
+    with patch_snapshots(root, diff) as (base, head, changes):
+        return CheckResult("diff", _findings(base, head, changes))
+
+
+def check_files(repo: Repository, paths: set[str]) -> CheckResult:
+    with committed_snapshot(repo.root, allow_unborn=True) as base:
+        tracked = set(base.files)
+        present = set(repo.files)
+        changes = [
+            Change("M", path if path in tracked else None, path if path in present else None)
+            for path in sorted(paths)
+        ]
+        return CheckResult("files", _findings(base, repo, changes))
+
+
+def _findings(base: RepositoryView, head: RepositoryView, changes: list[Change]) -> tuple[Finding, ...]:
+    before = {item.path: item for item in scan(base, {c.before for c in changes if c.before is not None})}
+    after = {item.path: item for item in scan(head, {c.after for c in changes if c.after is not None})}
+    return tuple(
+        _finding(change, before.get(change.before), after.get(change.after))
+        for change in changes
+        if change.before in before or change.after in after
+    )
 
 
 def _finding(change: Change, before: Artifact | None, after: Artifact | None) -> Finding:

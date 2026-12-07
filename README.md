@@ -1,12 +1,14 @@
 # DoNotEdit
 
-Code generators produce files that developers and AI agents sometimes edit by
-hand because the generated file is already open in the editor. This can happen
-with protobuf and gRPC stubs, OpenAPI and GraphQL clients, Prisma output, SDKs,
-and ORM models. The edit works until the next regeneration silently overwrites
-it. The bug can then return in production with no record of why the fix vanished.
+![A Git commit is blocked after a direct edit to a generated protobuf file. DoNotEdit points to the source and regeneration command.](docs/demo.gif)
 
-DoNotEdit runs locally or in your CI and makes no LLM calls.
+A developer or coding agent can make a fix in a generated file, only to lose it
+the next time the generator runs. DoNotEdit flags the edit before it lands and
+points to the source and regeneration command when it can identify them. It
+works with generated protobuf and gRPC stubs, OpenAPI and GraphQL clients,
+Prisma output, and other files with generation markers.
+
+Each check runs on your machine or in your own CI. DoNotEdit makes no LLM calls.
 
 ## Install
 
@@ -22,6 +24,12 @@ Use an editable install to try DoNotEdit from a checkout.
 python -m pip install -e ".[test]"
 donotedit --help
 python -m pytest
+```
+
+Add the MCP extra from the same checkout to use DoNotEdit in a coding agent.
+
+```sh
+python -m pip install -e ".[mcp]"
 ```
 
 ## Discover generated files
@@ -53,8 +61,8 @@ client/generated/** linguist-generated
 ```
 
 This gives DoNotEdit evidence for detection and edit guarding. If you also
-know its source files and regeneration command, declare a custom generator
-under [Configuration](#configuration).
+know its source files and regeneration command, declare a
+[custom generator](docs/configuration.md#custom-generators).
 
 ## Find the source and regeneration command
 
@@ -113,35 +121,8 @@ message being committed. For intentional generated changes, put
 `donotedit:allow` on its own line in the commit's trailer block, after a blank
 line. The check records the override and lists the affected files.
 
-### Pull request action
-
-Pin the DoNotEdit action in a workflow on the base repository.
-
-```yaml
-name: DoNotEdit
-on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
-permissions:
-  contents: read
-  pull-requests: write
-concurrency:
-  group: donotedit-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-jobs:
-  generated-files:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: secondglance/donotedit@YOUR_PINNED_COMMIT_SHA
-```
-
-The action fetches the PR history as Git objects and uses the trusted,
-pinned action to read it. Use a dedicated job without checking out or running
-PR code. The action fails the check on a blocked edit and updates a single bot
-comment with the affected files and source guidance. A maintainer can apply
-the `donotedit:allow` PR label for intentional changes. The comment and log
-record the override. The local commit trailer applies to the commit hook.
-Make the `generated-files` job a required status check to enforce this at merge.
+Use the [pull request workflow](docs/ci.md#guard-pull-requests) to run the same
+guard during review and post one comment with the paths and how to regenerate.
 
 ## Verify generated files are current
 
@@ -169,57 +150,49 @@ skipped with a reason. Exit code `1` means at least one artifact is stale,
 `0` means no stale artifact was found, including runs with skips, and `2`
 means verification could not read the repository.
 
-### Optional GitHub Actions job
+The [optional freshness workflow](docs/ci.md#verify-freshness-in-ci) runs
+`verify` on a GitHub Actions runner.
 
-Add a separate `pull_request` workflow with read-only permissions. Provision
-the trusted generator image on the runner before the verification step. This
-example assumes the project's generator needs only Python and uses the
-official Alpine-based Python image.
+## Use with an MCP client
 
-```yaml
-name: Generated file freshness
-on: pull_request
-permissions:
-  contents: read
-jobs:
-  generated-freshness:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: docker pull python:3.12-alpine
-      - uses: secondglance/donotedit/verify@YOUR_PINNED_COMMIT_SHA
-        with:
-          image: python:3.12-alpine
+Launch the stdio server with `donotedit serve --repo /path/to/repo`. The
+server stays bound to the Git checkout selected at launch. In Codex, register
+it with the CLI.
+
+```sh
+codex mcp add donotedit -- donotedit serve --repo /path/to/repo
 ```
+
+For clients using an `mcpServers` configuration, use the executable from
+the environment where you installed the MCP extra. Use an absolute executable
+path if the client cannot find `donotedit` on its PATH.
+
+```json
+{
+  "mcpServers": {
+    "donotedit": {
+      "command": "donotedit",
+      "args": ["serve", "--repo", "/path/to/repo"]
+    }
+  }
+}
+```
+
+| Tool | Input | What it returns |
+| --- | --- | --- |
+| `scan` | Optional `offset` | Counts and up to five generated artifacts |
+| `check` | `paths` or a unified Git `diff`, plus optional `offset` | A pass or blocked verdict and up to five findings |
+| `explain` | One `path`, plus optional `source_offset` | Generated status, evidence, source paths, and the regeneration command when known |
+
+Use paths relative to the repository root with forward slashes. A file-list
+check consults the working tree and committed `HEAD`. A diff check applies the
+patch to committed `HEAD` in a temporary Git index and object store. The tools
+leave the checkout untouched and return summaries without file contents or
+raw diffs. A check accepts up to 500 paths or a diff up to 1 MiB. Use the
+returned `next_offset` or `next_source_offset` to request another page.
 
 ## Configuration
 
-The optional `.donotedit.toml` file lives at the repository root. Configuration
-only overrides discovery or adds custom generators. With no file or an empty
-file, built-in discovery applies.
-
-```toml
-[discovery]
-include = ["legacy/generated/*.py"]
-exclude = ["legacy/generated/manual.py"]
-
-[generators.catalog]
-artifacts = ["client/generated/*.py"]
-sources = ["schema/catalog.yaml"]
-command = ["python", "scripts/generate_catalog.py"]
-```
-
-All paths and glob patterns are relative to the repository root and use
-forward slashes. `*` stays within one path segment and `**` can span directories.
-`include` declares additional generated files. `exclude`
-takes precedence over includes, built-in discovery, and custom generator
-artifact matches. Omitted lists are empty.
-
-Each `[generators.<name>]` table names one custom generator and requires an
-`artifacts` list. The optional `sources` list identifies its inputs, and the
-optional `command` array lists the executable followed by its arguments for
-regeneration from the repository root. Discovery uses the artifact patterns
-and lists any matching source inputs. The command appears in `scan --explain`
-for the matching artifacts.
+DoNotEdit works without configuration. Use the
+[configuration reference](docs/configuration.md) to override discovery or map
+custom generated outputs to their sources and commands.

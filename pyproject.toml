@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=1.30,<2"]
 test = ["pytest>=8"]
 
 [project.scripts]

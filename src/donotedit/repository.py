@@ -13,21 +13,28 @@ class ScanError(Exception):
     """The scan cannot proceed."""
 
 
-def git_environment(index: Path | None = None) -> dict[str, str]:
+def git_environment(index: Path | None = None, objects: Path | None = None) -> dict[str, str]:
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1"}
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
+    if objects is not None:
+        env["GIT_OBJECT_DIRECTORY"] = str(objects)
+        env.pop("GIT_ALTERNATE_OBJECT_DIRECTORIES", None)
     return env
 
 
-def git(directory: Path, *args: str, input_data: bytes | None = None, index: Path | None = None) -> bytes:
+def git(
+    directory: Path, *args: str, input_data: bytes | None = None,
+    index: Path | None = None, objects: Path | None = None,
+) -> bytes:
     try:
         result = subprocess.run(
             ["git", "-C", str(directory), *args],
             input=input_data,
+            stdin=subprocess.DEVNULL if input_data is None else None,
             capture_output=True,
             check=True,
-            env=git_environment(index),
+            env=git_environment(index, objects),
         )
     except FileNotFoundError as error:
         raise ScanError("Git is required to scan a repository.") from error
@@ -65,14 +72,14 @@ class RepositoryView(Protocol):
 
 
 def generated_attributes(
-    root: Path, names: tuple[str, ...], *options: str, index: Path | None = None,
+    root: Path, names: tuple[str, ...], *options: str, index: Path | None = None, objects: Path | None = None,
 ) -> set[str]:
     if not names:
         return set()
     paths = b"\0".join(map(os.fsencode, names)) + b"\0"
     values = git(
         root, "-c", f"core.attributesFile={os.devnull}", "check-attr",
-        *options, "--stdin", "-z", "linguist-generated", input_data=paths, index=index,
+        *options, "--stdin", "-z", "linguist-generated", input_data=paths, index=index, objects=objects,
     ).split(b"\0")
     return {
         os.fsdecode(path)
