@@ -120,44 +120,56 @@ def _index_copy(root: Path) -> Iterator[Path]:
 
 
 @contextmanager
-def snapshots(root: Path, revisions: str | None) -> Iterator[tuple[Snapshot, Snapshot, list[Change]]]:
-    diff_args = ("diff", "--no-ext-diff", "--name-status", "-z", "--find-renames")
+def _blob_reader(root: Path) -> Iterator[BlobReader]:
     with subprocess.Popen(
         ["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_environment(),
     ) as process:
-        reader = BlobReader(process)
         try:
-            if revisions is None:
-                try:
-                    before = _revision(root, "HEAD")
-                except ScanError:
-                    before = None  # Git can check the first commit in an unborn branch.
-                with _index_copy(root) as index:
-                    diff_ref = () if before is None else (before,)
-                    changes = _changes(git(root, *diff_args, "--cached", *diff_ref, "--", index=index))
-                    if changes:
-                        yield Snapshot(root, reader, before), Snapshot(root, reader, index=index), changes
-                    else:
-                        empty = Snapshot(root, reader)
-                        yield empty, empty, changes
-            else:
-                match = _RANGE.fullmatch(revisions)
-                if not match:
-                    raise ScanError("Use BASE..HEAD or BASE...HEAD for a revision range.")
-                before, after = _revision(root, match[1]), _revision(root, match[3])
-                if match[2] == "...":
-                    try:
-                        before = git(root, "merge-base", before, after).decode("ascii").strip()
-                    except ScanError as error:
-                        raise ScanError("No merge base found. Fetch both branches with enough history.") from error
-                changes = _changes(git(root, *diff_args, before, after, "--"))
-                if changes:
-                    yield Snapshot(root, reader, before), Snapshot(root, reader, after), changes
-                else:
-                    empty = Snapshot(root, reader)
-                    yield empty, empty, changes
+            yield BlobReader(process)
         except BaseException:
             if process.poll() is None:
                 process.terminate()
             raise
+
+
+@contextmanager
+def committed_snapshot(root: Path) -> Iterator[Snapshot]:
+    revision = _revision(root, "HEAD")
+    with _blob_reader(root) as reader:
+        yield Snapshot(root, reader, revision)
+
+
+@contextmanager
+def snapshots(root: Path, revisions: str | None) -> Iterator[tuple[Snapshot, Snapshot, list[Change]]]:
+    diff_args = ("diff", "--no-ext-diff", "--name-status", "-z", "--find-renames")
+    with _blob_reader(root) as reader:
+        if revisions is None:
+            try:
+                before = _revision(root, "HEAD")
+            except ScanError:
+                before = None  # Git can check the first commit in an unborn branch.
+            with _index_copy(root) as index:
+                diff_ref = () if before is None else (before,)
+                changes = _changes(git(root, *diff_args, "--cached", *diff_ref, "--", index=index))
+                if changes:
+                    yield Snapshot(root, reader, before), Snapshot(root, reader, index=index), changes
+                else:
+                    empty = Snapshot(root, reader)
+                    yield empty, empty, changes
+        else:
+            match = _RANGE.fullmatch(revisions)
+            if not match:
+                raise ScanError("Use BASE..HEAD or BASE...HEAD for a revision range.")
+            before, after = _revision(root, match[1]), _revision(root, match[3])
+            if match[2] == "...":
+                try:
+                    before = git(root, "merge-base", before, after).decode("ascii").strip()
+                except ScanError as error:
+                    raise ScanError("No merge base found. Fetch both branches with enough history.") from error
+            changes = _changes(git(root, *diff_args, before, after, "--"))
+            if changes:
+                yield Snapshot(root, reader, before), Snapshot(root, reader, after), changes
+            else:
+                empty = Snapshot(root, reader)
+                yield empty, empty, changes

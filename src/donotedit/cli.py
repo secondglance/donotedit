@@ -7,6 +7,7 @@ from pathlib import Path
 from .check import ALLOW, check
 from .discovery import scan
 from .repository import Repository, ScanError
+from .verify import verify
 
 
 def _cell(value: str) -> str:
@@ -32,6 +33,9 @@ def main() -> None:
     check_parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
     check_parser.add_argument("--commit-message", type=Path, help="Commit message file supplied by the commit-msg hook.")
     check_parser.add_argument("--pr-label", action="append", default=[], help="Pull request label. May be repeated.")
+    verify_parser = commands.add_parser("verify", help="Compare committed artifacts with sandboxed regeneration.")
+    verify_parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Path inside a Git worktree.")
+    verify_parser.add_argument("--image", help="Trusted local Linux Docker image with the generator and its tools.")
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -54,6 +58,18 @@ def main() -> None:
             for finding in result.findings:
                 print(f"{_cell(finding.path)}: {_cell(finding.artifact.guidance())}")
         raise SystemExit(1 if result.status == "blocked" else 0)
+
+    if args.command == "verify":
+        try:
+            freshness = verify(args.repo, args.image)
+        except (OSError, ScanError) as error:
+            verify_parser.exit(2, f"donotedit verify: {error}\n")
+        for item in freshness:
+            detail = f" | {_cell(item.reason)}" if item.reason else ""
+            print(f"{item.status} | {_cell(item.path)}{detail}")
+        counts = {status: sum(item.status == status for item in freshness) for status in ("current", "stale", "skipped")}
+        print(f"DoNotEdit verify: {counts['current']} current, {counts['stale']} stale, {counts['skipped']} skipped.")
+        raise SystemExit(1 if counts["stale"] else 0)
 
     try:
         artifacts = scan(Repository.open(args.path))

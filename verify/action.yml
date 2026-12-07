@@ -1,0 +1,28 @@
+name: DoNotEdit freshness verification
+description: Check committed generated artifacts with an offline Docker sandbox.
+inputs:
+  image:
+    description: Trusted Linux Docker image already available on the runner.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Require an unprivileged workflow
+      if: github.event_name == 'pull_request_target'
+      shell: bash
+      run: |
+        echo "::error::Run freshness verification in a separate pull_request workflow."
+        exit 1
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+    - name: Install DoNotEdit
+      shell: bash
+      env:
+        DONOTEDIT_ACTION_PATH: ${{ github.action_path }}
+      run: python -I -m pip install "$DONOTEDIT_ACTION_PATH/.."
+    - name: Verify generated artifacts
+      shell: bash
+      env:
+        DONOTEDIT_VERIFY_IMAGE: ${{ inputs.image }}
+      run: python -I -m donotedit verify --repo "$GITHUB_WORKSPACE" --image "$DONOTEDIT_VERIFY_IMAGE"

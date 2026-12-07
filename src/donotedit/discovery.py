@@ -36,6 +36,7 @@ _GENERATED_NOTICE = re.compile(
 _SOURCE = re.compile(r"^source(?: file)?:\s*([^\s]+\.(?:proto|thrift))\s*$", re.I)
 _SIGNATURES = (
     ("ANTLR", re.compile(r"\bby\s+ANTLR(?:4)?\b(?!-)", re.I)),
+    ("Maven Help Plugin", re.compile(r"\bby\s+Maven\s+Help\s+Plugin\b(?!-)", re.I)),
     ("rust-bindgen", re.compile(r"\bby\s+(?:rust-)?bindgen\b(?!-)", re.I)),
     ("sqlc", re.compile(r"\bby\s+sqlc\b(?!-)", re.I)),
     ("MockGen", re.compile(r"\bby\s+MockGen\b(?!-)", re.I)),
