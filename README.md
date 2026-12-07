@@ -1,5 +1,7 @@
 # DoNotEdit
 
+[![CI](https://github.com/secondglance/donotedit/actions/workflows/ci.yml/badge.svg)](https://github.com/secondglance/donotedit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 ![A Git commit is blocked after a direct edit to a generated protobuf file. DoNotEdit points to the source and regeneration command.](docs/demo.gif)
 
 A developer or coding agent can make a fix in a generated file, only to lose it
@@ -14,6 +16,8 @@ Each check runs on your machine or in your own CI. DoNotEdit makes no LLM calls.
 
 This PyPI install command is a placeholder.
 
+Requires Python 3.10 or newer.
+
 ```sh
 pip install donotedit
 ```
@@ -23,7 +27,7 @@ Use an editable install to try DoNotEdit from a checkout.
 ```sh
 python -m pip install -e ".[test]"
 donotedit --help
-python -m pytest
+
 ```
 
 Add the MCP extra from the same checkout to use DoNotEdit in a coding agent.
@@ -64,6 +68,8 @@ This gives DoNotEdit evidence for detection and edit guarding. If you also
 know its source files and regeneration command, declare a
 [custom generator](docs/configuration.md#custom-generators).
 
+Exit code 0 means the scan completed. Exit code 2 means the repository could not be read.
+
 ## Find the source and regeneration command
 
 ```sh
@@ -101,6 +107,8 @@ changed paths and the discovery data it needs.
 
 Exit code `0` means the check passed or an override was used. `1` means generated
 files changed and the check blocked them. `2` means the check could not run.
+
+Use `--repo` to give a path inside a Git worktree to check. Use `--commit-message` to give the commit message file supplied by the commit-msg hook. Use `--pr-label` to give a pull request label; it may be repeated.
 `--json` reports the status, findings, evidence, source guidance, and any
 override in a versioned object.
 
@@ -129,6 +137,8 @@ guard during review and post one comment with the paths and how to regenerate.
 ```sh
 donotedit verify --image my-generator:local
 ```
+
+Use `--repo` to give a path inside a Git worktree to verify.
 
 `verify` reads the committed `HEAD` snapshot. For each known regeneration
 command, it removes that command's committed outputs from a temporary
@@ -196,3 +206,16 @@ returned `next_offset` or `next_source_offset` to request another page.
 DoNotEdit works without configuration. Use the
 [configuration reference](docs/configuration.md) to override discovery or map
 custom generated outputs to their sources and commands.
+
+
+Create a `.donotedit.toml` file in the repository root:
+
+```toml
+[discovery]
+include = ["legacy/generated/**"]
+exclude = ["legacy/generated/manual.py"]
+```
+
+## License
+
+This project is MIT licensed. See the [LICENSE](LICENSE) file for details.
