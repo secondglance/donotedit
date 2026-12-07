@@ -39,3 +39,6 @@ runs:
           pass|allowed) exit 0 ;;
           *) exit 1 ;;
         esac
+branding:
+ icon: "shield"
+  color: "red"
