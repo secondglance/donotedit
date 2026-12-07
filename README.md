@@ -27,7 +27,7 @@ Use an editable install to try DoNotEdit from a checkout.
 ```sh
 python -m pip install -e ".[test]"
 donotedit --help
-
+python -m pytest
 ```
 
 Add the MCP extra from the same checkout to use DoNotEdit in a coding agent.
