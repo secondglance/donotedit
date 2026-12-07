@@ -40,5 +40,5 @@ runs:
           *) exit 1 ;;
         esac
 branding:
- icon: "shield"
+  icon: "shield"
   color: "red"
