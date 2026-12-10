@@ -1,6 +1,7 @@
 # DoNotEdit
 
-[![CI](https://github.com/secondglance/donotedit/actions/workflows/ci.yml/badge.svg)](https://github.com/secondglance/donotedit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)[![PyPI](https://img.shields.io/pypi/v/donotedit.svg)](https://pypi.org/project/donotedit/)
+[![CI](https://github.com/secondglance/donotedit/actions/workflows/ci.yml/badge.svg)](https://github.com/secondglance/donotedit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)[![PyPI](https://img.shields.io/pypi/v/donotedit.svg)](https://pypi.org/project/donotedit/)[![Verified by M8ven](https://m8ven.ai/badge/mcp/secondglance-donotedit-pkv7dx)](https://m8ven.ai/verified?check=https%3A%2F%2Fgithub.com%2Fsecondglance%2Fdonotedit)
+
 
 ![A Git commit is blocked after a direct edit to a generated protobuf file. DoNotEdit points to the source and regeneration command.](docs/demo.gif)
 
