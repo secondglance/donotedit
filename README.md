@@ -218,3 +218,9 @@ exclude = ["legacy/generated/manual.py"]
 ## License
 
 This project is MIT licensed. See the [LICENSE](LICENSE) file for details.
+
+
+## Related projects
+
+- [FourEyes](https://github.com/secondglance/foureyes) shows who gains or loses CODEOWNERS review authority in a change.
+- [OffScript](https://github.com/secondglance/offscript) is a paired-patch corpus for evaluating pull request gates.
